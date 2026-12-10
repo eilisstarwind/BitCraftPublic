@@ -36,7 +36,10 @@ namespace BitCraft.Combat
 
         public static bool IsMovementBlockedDuringLeadIn => !_lastAttackCanMoveDuringLeadIn && RequestManager.Shared.IsQueued(PlayerActionType.Attack);
 
-        public static bool CanAutomaticallyApproachTarget => !WasdController.IsMoving && (AutomaticApproach ?? !WasdController.IsControlScheme);
+        // Holding the mouse to move steers the character every frame, like the keyboard does, so the automatic approach must not fight it.
+        private static bool IsHoldingMouseToMove => PlayerActionController.Shared != null && PlayerActionController.Shared.HoldMove;
+
+        public static bool CanAutomaticallyApproachTarget => !WasdController.IsMoving && !IsHoldingMouseToMove && (AutomaticApproach ?? !WasdController.IsControlScheme);
 
         private static uint TimerId
         {
@@ -215,7 +218,33 @@ namespace BitCraft.Combat
             AutomaticApproach = null;
         }
 
-        private static void OnPlayerInitiatedMove(FloatHexTile destination) => Stop();
+        private static void OnPlayerInitiatedMove(FloatHexTile destination)
+        {
+            if (CanKeepAutoAttackingWhileMoving())
+            {
+                // Mouse movement is compatible with attacks that allow moving during lead-in (hunting bow),
+                // same as keyboard movement. Combat keeps going and re-approaches the target only when out of range.
+                return;
+            }
+
+            Stop();
+        }
+
+        private static bool CanKeepAutoAttackingWhileMoving()
+        {
+            if (StagedAbility != null || AutocastAbility == null)
+            {
+                return false;
+            }
+
+            var combatActionId = AutocastAbility.CombatActionId;
+            if (combatActionId == 0)
+            {
+                return false;
+            }
+
+            return CombatActionDesc.Get(combatActionId)?.CanMoveDuringLeadIn == true;
+        }
 
         private static void UIState_OnPlayerTargetChanged()
         {
