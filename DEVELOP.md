@@ -75,6 +75,11 @@ Third-party code that *is* redistributable (MIT and similar) is included; see
 - **Python 3**, only for the scripts in `OpenSource/`.
 - About 25 GB of free disk space for the project and Unity's `Library` folder. The first import takes
   a while (an hour or more on a laptop).
+- **On Windows: symlink support in git.** The global module shares most of its source with the region
+  module, and the relay server shares the generated bindings, through symlinks committed to the
+  repository. Git for Windows checks symlinks out as small text files unless Windows allows creating
+  them and git is told to: turn on **Developer Mode** (*Settings > For developers*) before cloning,
+  and clone with `git clone -c core.symlinks=true …`.
 
 Windows is the platform we use day to day; macOS works too. The editor tools open services in terminal
 windows (`cmd` on Windows, Terminal on macOS).
@@ -84,7 +89,24 @@ windows (`cmd` on Windows, Terminal on macOS).
 Running the game on your own machine for development is allowed under the
 [BitCraft Community License](./BITCRAFT-COMMUNITY-LICENSE.md). Hosting a server for anyone else is not.
 
-1. **Clone** the repository and **start a local SpacetimeDB server** in a terminal:
+1. **Clone** the repository (on Windows with symlinks enabled, see [Prerequisites](#prerequisites)).
+   Check that the symlinks came through: `BitCraftServer/packages/global_module/bitcraft-macro` must be
+   a link to `../game/bitcraft-macro`, not a 22-byte text file.
+
+2. **Create the local files git does not track.** From the repository root:
+
+   ```sh
+   cp BitCraftServer/packages/game/config/local.example.json BitCraftServer/packages/game/config/local.json
+   (cd BitCraftServer/packages/game && cargo generate-lockfile)
+   (cd BitCraftServer/packages/global_module && cargo generate-lockfile)
+   ```
+
+   `local.json` is the server config for your local environment; setup uploads it with the static data
+   and stops with "Could not find file … config/local.json" if it is missing. The `Cargo.lock` files
+   are gitignored, but the editor builds the modules with `cargo build --locked`, which refuses to
+   create them.
+
+3. **Start a local SpacetimeDB server** in a terminal:
 
    ```sh
    spacetime start
@@ -92,21 +114,23 @@ Running the game on your own machine for development is allowed under the
 
    Leave it running; it listens on `http://localhost:3000`.
 
-2. **Get an auth token** for the editor tools, in another terminal:
+4. **Get an auth token** for the editor tools, in another terminal:
 
    ```sh
    spacetime login
    spacetime login show --token
    ```
 
-3. **Open the project** in Unity Hub (*Add > Add project from disk*, then open it with 2022.3.62f2).
+5. **Open the project** in Unity Hub (*Add > Add project from disk*, then open it with 2022.3.62f2).
    Wait for the first import to finish.
 
-4. **Set up the world:** menu *BitCraft > Server Setup*. At the top of the window:
+6. **Set up the world:** menu *BitCraft > Server Setup*. At the top of the window:
    - *Environment*: `Local`.
-   - *Auth Token*: the token from step 2.
+   - *Auth Token*: the token from step 4.
    - *Host*: `http://localhost:3000`; *Module Prefix*: `bitcraft`; *World Definition*: `Dev1x1`
      (`Assets/_Project/Tools/WorldGeneration4.0/Definitions/Regions/Dev1x1.asset`).
+     The module prefix starts out empty; without it the modules are named `-global`, `-1`…, and
+     publishing fails with "unexpected argument '-g' found".
 
    Then, in the **Setup** tab:
    - Tick **Include mob monitors** if you want NPCs and animals to move (optional, see below).
@@ -117,7 +141,7 @@ Running the game on your own machine for development is allowed under the
      the local services below, each in its own terminal window. Expect 5–10 minutes, longer the first
      time while Rust and .NET build everything.
 
-5. **Check the local services are running.** Setup starts them for you; the **Services** tab has a
+7. **Check the local services are running.** Setup starts them for you; the **Services** tab has a
    button for each one, so you can start (or restart) it on its own:
 
    | Service | Needed? | What it does | Services tab button |
@@ -132,9 +156,14 @@ Running the game on your own machine for development is allowed under the
    running they write the map files to Unity's persistent data folder, where the game reads them, and keep them up
    to date. The first maps take a few minutes. Without mob monitors, NPCs and animals stand still.
 
-6. **Play:** open `Assets/_Project/Scenes/Main.unity`, press Play, press any key on the title screen
+8. **Play:** open `Assets/_Project/Scenes/Main.unity`, press Play, press any key on the title screen
    and choose *Enter BitCraft* on the *Local* world (the default; the client's servers are listed in
    `Assets/StreamingAssets/Config/development.json`).
+
+   On the login screen, enter **any text** as the email and then as the access code: the local API
+   server has email authentication switched off (`ApiServer/Config/appsettings.Development.json`) and
+   sends no email. The email you type identifies your account, so use the same one to get back to
+   your character, or another one for a second player.
 
 **Next time**, run `spacetime start` and click **Start services** in the **Develop** tab: it starts the
 relay, API server and map clients (and the mob monitors, if *Mob monitors* is ticked) without
@@ -235,6 +264,19 @@ the client bindings from the Server Setup window (*Develop* > *Generate C# bindi
 - **Magenta materials** usually mean a shader was imported before its includes; reimport the folder.
   If you restored the vendor references, check that every package is at the path in the table.
 - **Publishing a module fails**: check `spacetime start` is running, the CLI is 2.10 or newer, and the
-  `wasm32-unknown-unknown` target is installed.
+  `wasm32-unknown-unknown` target is installed. The exception in the console only gives the exit code;
+  the cargo and `spacetime` output above it (lines starting `[STDERR]`) says what went wrong:
+  - *"single file packages cannot be used as dependencies"* (for `bitcraft-macro`), or the relay
+    server failing with *"The type or namespace name 'Global' could not be found"*: the symlinks were
+    checked out as text files. With Developer Mode on, repair the clone from Git Bash:
+    `git config core.symlinks true`, then
+    `git ls-files -s | awk '$1==120000 {print $4}' | xargs git checkout --`.
+  - *"cannot create the lock file … because --locked was passed"*: run `cargo generate-lockfile` in
+    that module's folder (step 2).
+  - *"unexpected argument '-g' found"*: the *Module Prefix* field is empty (step 6).
+- **"Could not find file … BitCraftServer/packages/game/config/local.json"** during setup: copy
+  `local.example.json` to `local.json` in that folder (step 2).
+- **The mob monitor prints "No config file found at path: /app/MobMonitorClient/Config/config.json"**:
+  harmless. That path only exists in its Docker image; locally it runs with the built-in defaults.
 - **A service terminal closes immediately**: run it by hand from its folder with `dotnet run` to see the
   error (the .NET 8 SDK is required).
